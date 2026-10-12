@@ -101,7 +101,13 @@ def send_lead_alert(lead_id: str, rep: dict, lead_info: dict):
             server.sendmail(SMTP_FROM, recipients, msg.as_string())
         logger.info("[email] [%s] sent %s -> %s", tag, lead_id, recipients)
     except Exception as e:
+        # Re-raise (after logging) rather than swallowing: the caller
+        # (notify.router) logs an unconditional "alert sent" line right after
+        # this call, and run_pipeline's retry/dead-letter handling only kicks
+        # in for exceptions that actually propagate. Swallowing here meant a
+        # routed lead could silently never reach Sales with no record of it.
         logger.error("[email] [%s] failed to send %s: %s", tag, lead_id, str(e))
+        raise
 
 
 def send_balance_alert(results: List[dict]):
