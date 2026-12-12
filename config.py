@@ -25,6 +25,13 @@ _PROVIDER_CONFIG = {
         "model": os.getenv("OPENAI_MODEL", "Qwen3-Coder-30B-A3B-Instruct"),
         "endpoint": os.getenv("OPENAI_ENDPOINT", "http://45.63.38.248:9000/v1/chat/completions"),
     },
+    "argus": {
+        "api_key": os.getenv("ARGUS_API_KEY", ""),
+        "model": os.getenv("ARGUS_MODEL", "argus2.0"),
+        "endpoint": os.getenv("ARGUS_ENDPOINT", "https://argus.opkeylabs.ai/v1/chat/completions"),
+        "domain": os.getenv("ARGUS_DOMAIN", ""),
+        "agent_id": os.getenv("ARGUS_AGENT_ID", ""),
+    },
 }
 
 # Resolve the active provider's config
@@ -43,6 +50,11 @@ LLM_ENDPOINT = _active.get("endpoint", "")
 ANTHROPIC_API_KEY = _PROVIDER_CONFIG["anthropic"]["api_key"]
 GOOGLE_API_KEY = _PROVIDER_CONFIG["google"]["api_key"]
 OPENAI_API_KEY = _PROVIDER_CONFIG["openai"]["api_key"]
+ARGUS_API_KEY = _PROVIDER_CONFIG["argus"]["api_key"]
+ARGUS_MODEL = _PROVIDER_CONFIG["argus"]["model"]
+ARGUS_ENDPOINT = _PROVIDER_CONFIG["argus"]["endpoint"]
+ARGUS_DOMAIN = _PROVIDER_CONFIG["argus"]["domain"]
+ARGUS_AGENT_ID = _PROVIDER_CONFIG["argus"]["agent_id"]
 
 # -- Zoho CRM Webhook --------------------------------------------------
 ZOHO_WEBHOOK_SECRET = os.getenv("ZOHO_WEBHOOK_SECRET", "")
@@ -75,12 +87,14 @@ def validate_config():
         required = {"ZOHO_WEBHOOK_SECRET": ZOHO_WEBHOOK_SECRET, "GOOGLE_API_KEY": GOOGLE_API_KEY}
     elif LLM_PROVIDER == "openai":
         required = {"ZOHO_WEBHOOK_SECRET": ZOHO_WEBHOOK_SECRET, "OPENAI_API_KEY": OPENAI_API_KEY}
+    elif LLM_PROVIDER == "argus":
+        required = {"ZOHO_WEBHOOK_SECRET": ZOHO_WEBHOOK_SECRET, "ARGUS_API_KEY": _PROVIDER_CONFIG["argus"]["api_key"]}
     else:
         required = {"ZOHO_WEBHOOK_SECRET": ZOHO_WEBHOOK_SECRET, "ANTHROPIC_API_KEY": ANTHROPIC_API_KEY}
     missing = [n for n, v in required.items() if not v]
     if missing:
         raise RuntimeError("Missing required env vars: " + ", ".join(missing) + ". Set them in .env")
     optional_missing = [n for n in ["SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "ALERT_RECIPIENT_EMAIL"] if not os.getenv(n)]
-    if not TAVILY_API_KEY and LLM_PROVIDER == "openai":
-        optional_missing.append("TAVILY_API_KEY (web search disabled for openai provider)")
+    if not TAVILY_API_KEY and LLM_PROVIDER in ("openai", "argus"):
+        optional_missing.append("TAVILY_API_KEY (web search disabled for openai/argus provider)")
     return optional_missing

@@ -2,7 +2,7 @@ import json
 import time
 import httpx
 import anthropic
-from config import LLM_PROVIDER, LLM_API_KEY, LLM_MODEL, LLM_ENDPOINT, TAVILY_API_KEY
+from config import LLM_PROVIDER, LLM_API_KEY, LLM_MODEL, LLM_ENDPOINT, TAVILY_API_KEY, ARGUS_DOMAIN, ARGUS_AGENT_ID
 from app.logging_config import logger
 from app.enrichment.company_cache import COMPANY_FIELDS
 
@@ -12,8 +12,8 @@ from app.enrichment.company_cache import COMPANY_FIELDS
 
 if LLM_PROVIDER == "google":
     logger.info("[enrichment] using provider=google model=%s", LLM_MODEL)
-elif LLM_PROVIDER == "openai":
-    logger.info("[enrichment] using provider=openai model=%s endpoint=%s", LLM_MODEL, LLM_ENDPOINT)
+elif LLM_PROVIDER in ("openai", "argus"):
+    logger.info("[enrichment] using provider=%s model=%s endpoint=%s", LLM_PROVIDER, LLM_MODEL, LLM_ENDPOINT)
 else:
     client = anthropic.Anthropic(api_key=LLM_API_KEY)
     logger.info("[enrichment] using provider=anthropic model=%s", LLM_MODEL) 
@@ -114,7 +114,7 @@ def run(company: str, domain: str, contact_name: str = "", email: str = "", comp
         try:
             if LLM_PROVIDER == "google":
                 result_text, metadata = _call_gemini(prompt)
-            elif LLM_PROVIDER == "openai":
+            elif LLM_PROVIDER in ("openai", "argus"):
                 result_text, metadata = _call_openai(prompt, domain, contact_name, email, company_context=company_context)
             else:
                 result_text, metadata = _call_anthropic(prompt)
@@ -327,6 +327,13 @@ Based on the search results above, return the JSON only. No explanation."""
         "max_tokens": 2048,
         "temperature": 0,
     }
+    # Argus requires additional fields
+    if LLM_PROVIDER == "argus":
+        if ARGUS_DOMAIN:
+            payload["domain"] = ARGUS_DOMAIN
+        if ARGUS_AGENT_ID:
+            payload["agent_id"] = ARGUS_AGENT_ID
+
     headers = {
         "Content-Type": "application/json",
         "Authorization": f"Bearer {LLM_API_KEY}",

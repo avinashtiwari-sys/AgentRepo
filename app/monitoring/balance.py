@@ -353,36 +353,46 @@ def check_all_balances() -> List[dict]:
         results.append(check_anthropic_balance())
     elif LLM_PROVIDER == "google":
         results.append(check_google_balance())
-    elif LLM_PROVIDER == "openai":
-        # The OpenAI-compatible endpoint may point to a local model or to
-        # the real OpenAI API.  We detect "local" by checking a few common
-        # patterns: private IP, 127.0.0.1, or non-openai.com hosts.
+    elif LLM_PROVIDER in ("openai", "argus"):
+        # For OpenAI-compatible endpoints (including Argus), detect whether it's
+        # a local/self-hosted model or a paid hosted service.
         _endpoint = (LLM_ENDPOINT or "").lower()
-        _is_local = any(
-            pattern in _endpoint
-            for pattern in [
-                "localhost", "127.0.0.1", "192.168.", "10.",
-                "172.16.", "172.17.", "172.18.", "172.19.",
-                "172.20.", "172.21.", "172.22.", "172.23.",
-                "172.24.", "172.25.", "172.26.", "172.27.",
-                "172.28.", "172.29.", "172.30.", "172.31.",
-            ]
-        ) or (
-            # Also detect non-OpenAI FQDNs — these are self-hosted models.
-            "api.openai.com" not in _endpoint
-            and "api.openai.com" not in _endpoint
+        # Argus is a paid hosted service (argus.opkeylabs.ai), so treat as non-local.
+        _is_argus = "argus.opkeylabs.ai" in _endpoint
+        _is_local = (
+            not _is_argus
+            and any(
+                pattern in _endpoint
+                for pattern in [
+                    "localhost", "127.0.0.1", "192.168.", "10.",
+                    "172.16.", "172.17.", "172.18.", "172.19.",
+                    "172.20.", "172.21.", "172.22.", "172.23.",
+                    "172.24.", "172.25.", "172.26.", "172.27.",
+                    "172.28.", "172.29.", "172.30.", "172.31.",
+                ]
+            )
+            or (
+                # Also detect non-OpenAI/non-Argus FQDNs — these are self-hosted models.
+                "api.openai.com" not in _endpoint
+                and "argus.opkeylabs.ai" not in _endpoint
+            )
         )
+
+        _provider_name = "argus" if LLM_PROVIDER == "argus" else "openai"
 
         if _is_local:
             results.append({
-                "service": "openai",
+                "service": _provider_name,
                 "status": "ok",
                 "message": "Local/self-hosted model — no balance to check",
             })
-            logger.info("[balance] openai: local/self-hosted model — skipping balance check")
+            logger.info("[balance] %s: local/self-hosted model — skipping balance check", _provider_name)
         else:
-            # Pointed at real OpenAI — try credits endpoint
-            results.append(check_openai_balance())
+            # Pointed at real OpenAI or Argus — try credits endpoint
+            if LLM_PROVIDER == "argus":
+                results.append(check_argus_balance())
+            else:
+                results.append(check_openai_balance())
 
     return results
 
@@ -452,6 +462,75 @@ def check_openai_balance() -> dict:
         result["status"] = "error"
         result["message"] = str(e)[:100]
         logger.error("[balance] openai check failed: %s", result["message"])
+
+    return result
+
+
+def check_argus_balance() -> dict:
+    """Check Argus account credit balance.
+
+    Attempts to call Argus's billing/credits endpoint (OpenAI-compatible).
+
+    Returns
+    -------
+    dict with keys:
+        service: "argus"
+        status: "ok" | "low" | "error" | "skipped"
+        balance: float or None
+        message: str
+    """
+    result = {"service": "argus", "status": "ok", "balance": None, "message": ""}
+
+    from config import ARGUS_API_KEY
+    if not ARGUS_API_KEY:
+        result["status"] = "skipped"
+        result["message"] = "ARGUS_API_KEY not set"
+        return result
+
+    try:
+        # Argus billing credit grants endpoint (OpenAI-compatible)
+        resp = httpx.get(
+            "https://argus.opkeylabs.ai/v1/dashboard/billing/credit_grants",
+            headers={"Authorization": f"Bearer {ARGUS_API_KEY}"},
+            timeout=15,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        total_granted = data.get("total_granted", 0)
+        total_used = data.get("total_used", 0)
+        total_available = data.get("total_available", 0)
+        balance = float(total_available)
+
+        result["balance"] = balance
+        threshold = OPENAI_THRESHOLD  # reuse same threshold
+
+        if balance < threshold:
+            result["status"] = "low"
+            result["message"] = (
+                f"Argus balance low — ${balance:.2f} available "
+                f"(threshold: ${threshold:.2f})"
+            )
+        else:
+            result["message"] = (
+                f"Argus balance OK — ${balance:.2f} available "
+                f"(${total_used:.2f} used of ${total_granted:.2f} granted)"
+            )
+
+        logger.info("[balance] argus: %s", result["message"])
+
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code in (401, 403, 404):
+            result["status"] = "skipped"
+            result["message"] = f"Argus billing endpoint not accessible: HTTP {e.response.status_code}"
+            logger.warning("[balance] argus: %s", result["message"])
+        else:
+            result["status"] = "error"
+            result["message"] = f"HTTP {e.response.status_code}: {str(e)[:80]}"
+            logger.error("[balance] argus check failed: %s", result["message"])
+    except Exception as e:
+        result["status"] = "error"
+        result["message"] = str(e)[:100]
+        logger.error("[balance] argus check failed: %s", result["message"])
 
     return result
 
