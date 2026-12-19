@@ -10,10 +10,8 @@ from app.enrichment.company_cache import COMPANY_FIELDS
 # LLM_PROVIDER selects the provider. LLM_MODEL and LLM_API_KEY are
 # resolved automatically from the provider registry in config.py.
 
-if LLM_PROVIDER == "google":
-    logger.info("[enrichment] using provider=google model=%s", LLM_MODEL)
-elif LLM_PROVIDER in ("openai", "argus"):
-    logger.info("[enrichment] using provider=%s model=%s endpoint=%s", LLM_PROVIDER, LLM_MODEL, LLM_ENDPOINT)
+if LLM_PROVIDER == "argus":
+    logger.info("[enrichment] using provider=argus model=%s endpoint=%s", LLM_MODEL, LLM_ENDPOINT)
 else:
     client = anthropic.Anthropic(api_key=LLM_API_KEY)
     logger.info("[enrichment] using provider=anthropic model=%s", LLM_MODEL) 
@@ -112,10 +110,8 @@ def run(company: str, domain: str, contact_name: str = "", email: str = "", comp
 
     for attempt in range(max_retries):
         try:
-            if LLM_PROVIDER == "google":
-                result_text, metadata = _call_gemini(prompt)
-            elif LLM_PROVIDER in ("openai", "argus"):
-                result_text, metadata = _call_openai(prompt, domain, contact_name, email, company_context=company_context)
+            if LLM_PROVIDER == "argus":
+                result_text, metadata = _call_argus(prompt, domain, contact_name, email, company_context=company_context)
             else:
                 result_text, metadata = _call_anthropic(prompt)
 
@@ -191,49 +187,6 @@ def _call_anthropic(prompt: str) -> tuple:
     return _extract_json(result_text), {"search_queries": [], "sources": []}
 
 
-def _call_gemini(prompt: str) -> tuple:
-    """Call Gemini with Google Search grounding via REST API, return (json_text, metadata_dict)."""
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent"
-    payload = {
-        "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
-        "contents": [{"parts": [{"text": prompt}]}],
-        "tools": [{"googleSearch": {}}],
-    }
-    resp = httpx.post(
-        url,
-        headers={"Content-Type": "application/json", "X-goog-api-key": LLM_API_KEY},
-        json=payload,
-        timeout=60,
-    )
-    resp.raise_for_status()
-    data = resp.json()
-    candidate = data.get("candidates", [{}])[0]
-    text = candidate.get("content", {}).get("parts", [{}])[0].get("text", "")
-
-    # Extract search metadata that Gemini normally hides
-    gm = candidate.get("groundingMetadata", {})
-    search_queries = gm.get("webSearchQueries", [])
-    grounding_sources = []
-    for chunk in gm.get("groundingChunks", []):
-        w = chunk.get("web", {})
-        if w.get("uri"):
-            grounding_sources.append({"title": w.get("title", ""), "uri": w["uri"]})
-
-    metadata = {
-        "search_queries": search_queries,
-        "sources": grounding_sources,
-    }
-
-    # Log what was searched so user can see it
-    if search_queries:
-        logger.info("[enrichment:search] queries=%s", search_queries)
-    if grounding_sources:
-        logger.info("[enrichment:search] sources=%d — %s", len(grounding_sources),
-                     [s["uri"] for s in grounding_sources[:5]])
-
-    return _extract_json(text), metadata
-
-
 def _search_tavily(query: str, max_results: int = 5) -> list:
     """Search the web via Tavily API and return a list of result dicts."""
     if not TAVILY_API_KEY:
@@ -261,13 +214,12 @@ def _search_tavily(query: str, max_results: int = 5) -> list:
         return []
 
 
-def _call_openai(prompt: str, domain: str = "", contact_name: str = "", email: str = "", company_context: dict = None) -> tuple:
-    """Call an OpenAI-compatible endpoint (local LLM). Returns (json_text, metadata_dict).
+def _call_argus(prompt: str, domain: str = "", contact_name: str = "", email: str = "", company_context: dict = None) -> tuple:
+    """Call the Argus OpenAI-compatible endpoint. Returns (json_text, metadata_dict).
 
-    Because local models don't have built-in web search, we first gather
-    context via Tavily, then feed it into the LLM prompt. When company facts are
-    already cached (``company_context``), the company-level searches are skipped
-    and only the per-person searches run.
+    We first gather context via Tavily, then feed it into the LLM prompt.
+    When company facts are already cached (``company_context``), the company-level
+    searches are skipped and only the per-person searches run.
     """
     # 1. Gather search context via Tavily
     search_domain = domain.strip() if domain else MODEL
@@ -317,7 +269,7 @@ def _call_openai(prompt: str, domain: str = "", contact_name: str = "", email: s
 
 Based on the search results above, return the JSON only. No explanation."""
 
-    # 3. Call the OpenAI-compatible endpoint
+    # 3. Call the Argus endpoint
     payload = {
         "model": MODEL,
         "messages": [
@@ -328,11 +280,10 @@ Based on the search results above, return the JSON only. No explanation."""
         "temperature": 0,
     }
     # Argus requires additional fields
-    if LLM_PROVIDER == "argus":
-        if ARGUS_DOMAIN:
-            payload["domain"] = ARGUS_DOMAIN
-        if ARGUS_AGENT_ID:
-            payload["agent_id"] = ARGUS_AGENT_ID
+    if ARGUS_DOMAIN:
+        payload["domain"] = ARGUS_DOMAIN
+    if ARGUS_AGENT_ID:
+        payload["agent_id"] = ARGUS_AGENT_ID
 
     headers = {
         "Content-Type": "application/json",
